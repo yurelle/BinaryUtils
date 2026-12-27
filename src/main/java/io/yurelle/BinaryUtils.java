@@ -1818,13 +1818,33 @@ public class BinaryUtils {
     }
 
     public static void saveArray(final byte[] array, final OutputStream out) throws IOException {
-        //Null Check
-        if (array == null || array.length == 0) {
+        //Empty Check
+        if (array == null) {
+            //Write Negative Length
+            saveInt(-1, out);
+        } else if (array.length == 0) {
             //Write Length Zero
             saveInt(0, out);
-        } else {//Not Null
+        } else {//Not Empty
             //Write Size
             saveInt(array.length, out);
+
+            //Write Data
+            out.write(array);
+        }
+    }
+
+    public static void saveArray_lengthAsByte(final byte[] array, final OutputStream out) throws IOException {
+        //Empty Check
+        if (array == null) {
+            //Write Negative Length
+            saveByte((byte)-1, out);
+        } else if (array.length == 0) {
+            //Write Length Zero
+            saveByte((byte)0, out);
+        } else {//Not Empty
+            //Write Size
+            saveByte((byte)array.length, out);
 
             //Write Data
             out.write(array);
@@ -1886,7 +1906,11 @@ public class BinaryUtils {
         final int length = readInt(in);
 
         //Read Data
-        return readBytes(length, in);
+        if (length < 0 ) {
+            return null;
+        } else {
+            return readBytes(length, in);
+        }
     }
 
     public static final byte[] readBytes(final int numBytes, final InputStream in) throws IOException {
@@ -1901,15 +1925,21 @@ public class BinaryUtils {
         final ByteArrayOutputStream bos = new ByteArrayOutputStream();
 
         //Read All Remaining Bytes
-        final byte[] buf = new byte[numBytes];
-        final int bytesRead = in.read(buf);
-        bos.write(buf, 0, bytesRead);
+        //
+        //Was originally using the generic in.read(buf) function, but ran into rare event where the decompression
+        //in InflatorInputStream, on a very specific input data, was prematurely returning less than the desired
+        //number of bytes; not because it didn't have them, but for some other mysterious reason; possibly a
+        //decompression frame boundary at just the right place. IDK. But switching to the new JDK 11+ in.readNBytes()
+        //function, (which guarantees the correct number of bytes read, unless interrupted by the end of the stream or an
+        //exception) fixed the issue.
+        final byte[] bytesRead = in.readNBytes(numBytes);
+        bos.write(bytesRead, 0, bytesRead.length);
 
         //Verify Data Length
-        if (bytesRead != numBytes) {
-            if (bytesRead < numBytes) {
+        if (bytesRead.length != numBytes) {
+            if (bytesRead.length < numBytes) {
                 throw new IOException("Unexpected end of data stream! Expected '" + numBytes + "' bytes; found '" + bytesRead + "' bytes.");
-            } else if (bytesRead > numBytes) {
+            } else if (bytesRead.length > numBytes) {
                 throw new IOException("Unexpected data stream overflow! Expected '" + numBytes + "' bytes; received '" + bytesRead + "' bytes.");
             }
         }
@@ -1919,15 +1949,15 @@ public class BinaryUtils {
     }
 
 
-    public static byte[] compress(final String data) {
+    public static byte[] compress(final String data) throws IOException {
         return compress(getBytes(data));
     }
 
-    public static byte[] compress(final byte[] originalData) {
-        return compress(originalData, 9);
+    public static byte[] compress(final byte[] originalData) throws IOException {
+        return compress(originalData, Deflater.BEST_COMPRESSION);
     }
 
-    public static byte[] compress(final byte[] originalData, final int compressionLevel) {
+    public static byte[] compress(final byte[] originalData, final int compressionLevel) throws IOException {
         //Init - Compressor
         final Deflater compressor = new Deflater(compressionLevel);
         compressor.setInput(originalData);
@@ -1935,7 +1965,7 @@ public class BinaryUtils {
 
         //Init - Output Buffer
         final byte[] outputBuffer = new byte[8192];
-        ByteArrayOutputStream compressedData = new ByteArrayOutputStream();
+        final ByteArrayOutputStream compressedData = new ByteArrayOutputStream();
 
         //Compress
         while (!compressor.finished()) {
@@ -1944,20 +1974,21 @@ public class BinaryUtils {
         }
 
         //Trim Array & Return
+        compressedData.flush();
         return compressedData.toByteArray();
     }
 
-    public static String decompressToString(final byte[] compressedData) throws DataFormatException {
+    public static String decompressToString(final byte[] compressedData) throws DataFormatException, IOException {
         return stringFromBytes(decompress(compressedData));
     }
 
-    public static byte[] decompress(final byte[] compressedData) throws DataFormatException {
+    public static byte[] decompress(final byte[] compressedData) throws DataFormatException, IOException {
         //Init
         final Inflater decompressor = new Inflater();
-        decompressor.setInput(compressedData, 0, compressedData.length);
+        decompressor.setInput(compressedData);
 
         final byte[] outputBuffer = new byte[8192];
-        ByteArrayOutputStream decompressedData = new ByteArrayOutputStream();
+        final ByteArrayOutputStream decompressedData = new ByteArrayOutputStream();
 
         //Decompress
         while (!decompressor.finished()) {
@@ -1967,6 +1998,7 @@ public class BinaryUtils {
         decompressor.end();
 
         //Trim Array & Return
+        decompressedData.flush();
         return decompressedData.toByteArray();
     }
 
